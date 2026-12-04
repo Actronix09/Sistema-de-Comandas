@@ -141,7 +141,7 @@ El sistema se usa de dos formas, con el mismo código:
 | Para qué | Que cualquiera lo pruebe en la presentación | El trabajo real de cada evento |
 | Dónde corre el servidor | En la PC de casa, expuesta con Tailscale Funnel | En la PC de caja del salón, sin salida a internet |
 | Cómo se conectan los clientes | Navegador, por `wss://` | Celulares y PC en la WiFi del salón, por `ws://IP-de-la-caja:9000` |
-| Datos | Los de la Práctica 4, se reinician cada noche | Los del salón, sin datos de prueba |
+| Datos | 12 eventos de la Práctica 4 con el evento en curso hoy, se reinician cada noche | Los del salón, sin datos de prueba |
 | Estado | Lista | En desarrollo |
 
 **Lo que ya funciona en la red local:** la base y el servidor se levantan en una PC con `podman compose up -d` y escuchan en el puerto 9000. El cliente de escritorio en Linux se conecta con `cliente_comandas --servidor ws://IP-de-la-caja:9000`. Las pantallas y las operaciones son las mismas que en la demo.
@@ -415,10 +415,11 @@ Navegador → GitHub Pages (la app en Qt compilada a WebAssembly)
 ```
 
 - **La página** la publica `.github/workflows/pages.yml`. Compila con `cliente/Containerfile.web` (Qt 6.8.3 y Emscripten 3.1.56). La página de carga es `cliente/pagina.html`.
-- **La base de la demo** tiene los datos de la Práctica 4 y encima una capa propia:
-  - `db/demo/03-poblar.sh` corre el mismo `sql/carga/poblar.sql` del repositorio de la base: unos 62 mil renglones, con 240 eventos, 200 usuarios, el menú del salón y 37 mil comandas. Así la demo muestra todo lo de las prácticas.
-  - `db/demo/datos-demo.sql` agrega las cuentas de los botones del login: `meseroDemo1`, `meseroDemo2`, `cocinaDemo1`, `cocinaDemo2` (en el bar), `cajeroDemo` y `adminDemo`. Todas entran con la contraseña `Demo_123.`, igual que los 200 usuarios de la práctica.
-  - El evento en curso de los datos pasa a la fecha de hoy y sus mesas 1 a 6 quedan con los meseros demo. Se le asignan como incluidos los dos paquetes que más se piden en él.
+- **La base de la demo** parte de los datos de la Práctica 4 y los recorta a algo que se pueda recorrer:
+  - `db/demo/03-poblar.sh` carga los datos completos con el mismo `sql/carga/poblar.sql` del repositorio de la base (240 eventos, 200 usuarios y 37 mil comandas).
+  - `db/demo/datos-demo.sql` deja solo 12 eventos: el que está en curso, los 6 finalizados más recientes y los 5 programados más próximos, con unas 1,300 comandas.
+  - El personal son solo las cuentas de los botones del login: `meseroDemo1`, `meseroDemo2`, `cocinaDemo1` (cocina), `cocinaDemo2` (bar), `cajeroDemo` y `adminDemo`, todas con la contraseña `Demo_123.`. Las mesas impares son de Mesero Demo 1 y las pares de Mesero Demo 2, y todas las comandas y pagos quedan a nombre de ese equipo.
+  - Todas las fechas se recorren para que el evento en curso sea hoy; los finalizados quedan en el pasado y los programados en el futuro. Se le asignan como incluidos los dos paquetes que más se piden en él.
   - Se reinicia cada noche a las 3:30. Crearla tarda unos minutos.
 - **El modo demo** se nota en tres cosas:
   - La app muestra un letrero arriba y los botones de acceso rápido.
