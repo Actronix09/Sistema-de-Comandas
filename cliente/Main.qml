@@ -157,11 +157,21 @@ ApplicationWindow {
         onConfirmado: ventana.cerrarSesion()
     }
 
+    // Alto de la ventana sin el teclado en pantalla. El teclado solo le quita alto,
+    // mientras que girar el celular cambia el ancho. Por eso este valor solo baja
+    // cuando cambia el ancho, y así abrir el teclado no parece un celular acostado.
+    property real altoSinTeclado: height
+    onWidthChanged: Qt.callLater(() => { ventana.altoSinTeclado = ventana.height })
+    onHeightChanged: {
+        if (height > altoSinTeclado)
+            altoSinTeclado = height
+    }
+
     // Un celular acostado deja muy poco alto (~340 px) para las listas: la app
     // se usa en vertical en el celular. En tablet y computadora sobra alto.
     Rectangle {
         anchors.fill: parent
-        visible: ventana.height < 460 && ventana.width > ventana.height
+        visible: ventana.altoSinTeclado < 460 && ventana.width > ventana.altoSinTeclado
         z: 20
         color: Tema.fondo
         MouseArea { anchors.fill: parent }    // que no pase nada a la pantalla de atrás

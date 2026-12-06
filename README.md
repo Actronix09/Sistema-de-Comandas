@@ -437,7 +437,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 -d cliente/web
 
 El servidor local también tiene que aceptar esa página: `COMANDAS_ORIGENES=https://actronix09.github.io,http://127.0.0.1:8000`.
 
-**En el celular la app se usa en vertical.** Acostado deja unos 340 px de alto para las listas, así que muestra un aviso para girarlo. En tablet y computadora se usa en cualquier orientación.
+**En el celular la app se usa en vertical.** Acostado deja unos 340 px de alto para las listas, así que muestra un aviso para girarlo. El aviso se fija en el alto sin teclado: abrir el teclado en vertical le quita alto a la ventana, pero no cuenta como girar el celular. En tablet y computadora se usa en cualquier orientación.
 
 Para revisar el diseño en un tamaño sin probar a mano, el cliente de escritorio tiene un recorrido de capturas (`cliente/Comandas/Capturas.qml`). Entra con cada rol de la demo, abre cada pantalla y guarda una imagen:
 
