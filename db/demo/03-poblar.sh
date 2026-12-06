@@ -2,7 +2,8 @@
 # Carga en la base de la demo los datos de la Práctica 4: los mismos CSV y el
 # mismo sql/carga/poblar.sql del repositorio de la base, unos 62 mil renglones
 # (240 eventos, 200 usuarios, el menú del salón, 37 mil comandas…); después
-# db/demo/datos-demo.sql los recorta a 12 eventos y al personal de la demo.
+# db/demo/datos-demo.sql los recorta a 12 eventos chicos, un menú de unos 40
+# productos y el personal de la demo.
 #
 # Corre al crear la base, entre las migraciones y db/demo/datos-demo.sql. Hace
 # lo que hace poblar.sh, pero dentro del contenedor: copia los CSV a

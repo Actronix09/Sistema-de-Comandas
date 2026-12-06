@@ -13,14 +13,18 @@
 --       y los 5 programados más próximos.
 --    3. El personal es solo el de la demo: todas las mesas, comandas y pagos
 --       pasan a esas cuentas y los 200 usuarios de la práctica se borran.
---    4. Todas las fechas se recorren los mismos días para que el evento en
+--    4. Cada evento queda chico: 4 mesas (2 por mesero), hasta 2 cuentas por
+--       mesa y hasta 4 comandas por cuenta. El menú se reduce a los productos
+--       de 4 paquetes (unos 40) y los pagos se rehacen para que las cuentas
+--       cerradas sigan saldadas. Quedan unas 180 comandas, unas 20 de hoy.
+--    5. Todas las fechas se recorren los mismos días para que el evento en
 --       curso sea hoy: los finalizados siguen en el pasado y los programados
 --       en el futuro. Sus comandas quedan en horas recientes.
---    5. Los dos paquetes que más se piden en ese evento, como incluidos: el
+--    6. Los dos paquetes que más se piden en ese evento, como incluidos: el
 --       mesero ve "Incluido · quedan N" y esas comandas cuestan 0. Necesita la
 --       migración 003 (modo_cobro de acuerdo).
 --  Corre como superusuario mientras se crea la base, así que puede apagar un
---  momento el disparador que impide cambiar el precio de una comanda.
+--  momento el disparador que impide cambiar el precio de una comanda (pasos 4 y 6).
 --  Todo se busca por estado o por nombre, sin números fijos de los datos.
 -- =====================================================================
 
@@ -85,7 +89,121 @@ UPDATE pago pa SET id_cajero = 205,
 DELETE FROM usuario WHERE id_usuario NOT BETWEEN 201 AND 206;
 SELECT setval(pg_get_serial_sequence('usuario', 'id_usuario'), (SELECT max(id_usuario) FROM usuario));
 
--- 4. Las fechas se recorren los mismos días para que el evento en curso sea hoy.
+-- 4. Una demo chica. En cada evento se quedan 4 mesas (2 por mesero), hasta
+-- 2 cuentas por mesa y hasta 4 comandas por cuenta, y el menú se reduce a los
+-- productos de 4 paquetes. Los pagos se rehacen al final para que cada cuenta
+-- cerrada quede saldada con las comandas que le quedan.
+
+-- De cada cuenta pagada se guarda cómo se pagó, para rehacer su pago al final
+CREATE TEMP TABLE como_se_pago ON COMMIT DROP AS
+SELECT DISTINCT ON (numero_evento, secuencial)
+       numero_evento, secuencial, forma_pago,
+       max(fecha_hora) OVER (PARTITION BY numero_evento, secuencial) AS fecha_hora,
+       bool_or(monto_propina IS NOT NULL) OVER (PARTITION BY numero_evento, secuencial) AS con_propina
+  FROM pago
+ ORDER BY numero_evento, secuencial, numero_pago;
+DELETE FROM pago;
+
+CREATE TEMP TABLE cuentas_que_quedan ON COMMIT DROP AS
+SELECT numero_evento, secuencial
+  FROM (SELECT numero_evento, secuencial,
+               row_number() OVER (PARTITION BY numero_evento, numero_mesa ORDER BY secuencial) AS n
+          FROM cuenta WHERE numero_mesa <= 4) c
+ WHERE n <= 2;
+
+-- De cada cuenta se quedan hasta 4 comandas, primero una de cada estado, para
+-- que cocina y caja sigan viendo pendientes, en preparación, listas y entregadas
+CREATE TEMP TABLE comandas_que_quedan ON COMMIT DROP AS
+SELECT id_comanda
+  FROM (SELECT id_comanda,
+               row_number() OVER (PARTITION BY numero_evento, secuencial
+                                  ORDER BY n_estado, fecha_hora, id_comanda) AS n
+          FROM (SELECT co.*,
+                       row_number() OVER (PARTITION BY numero_evento, secuencial, estado
+                                          ORDER BY fecha_hora, id_comanda) AS n_estado
+                  FROM comanda co
+                 WHERE (numero_evento, secuencial) IN (SELECT numero_evento, secuencial FROM cuentas_que_quedan)) x) y
+ WHERE n <= 4;
+
+UPDATE evento SET secuencial_anfitrion = NULL
+ WHERE (numero_evento, secuencial_anfitrion) NOT IN (SELECT numero_evento, secuencial FROM cuentas_que_quedan);
+DELETE FROM comanda WHERE id_comanda NOT IN (SELECT id_comanda FROM comandas_que_quedan);
+DELETE FROM cuenta  WHERE (numero_evento, secuencial) NOT IN (SELECT numero_evento, secuencial FROM cuentas_que_quedan);
+DELETE FROM mesa    WHERE numero_mesa > 4;
+
+-- Con 4 mesas, unos 30 a 40 invitados; lo acordado en un paquete no pasa de ahí
+UPDATE evento SET numero_asistentes = 30 + numero_asistentes % 11;
+UPDATE acuerdo a SET cantidad_acordada = e.numero_asistentes
+  FROM evento e
+ WHERE e.numero_evento = a.numero_evento AND a.cantidad_acordada > e.numero_asistentes;
+
+-- El menú: los productos de los 4 paquetes que más eventos acordaron, el más
+-- pedido de cada categoría (para que ninguna se quede vacía) y los productos
+-- principales de las variantes que entraron
+CREATE TEMP TABLE paquetes_que_quedan ON COMMIT DROP AS
+SELECT p.numero_paquete
+  FROM paquete p LEFT JOIN acuerdo a USING (numero_paquete)
+ GROUP BY p.numero_paquete
+ ORDER BY count(DISTINCT a.numero_evento) DESC, p.numero_paquete
+ LIMIT 4;
+
+CREATE TEMP TABLE menu ON COMMIT DROP AS
+SELECT id_producto FROM paquete_producto
+ WHERE numero_paquete IN (SELECT numero_paquete FROM paquetes_que_quedan)
+UNION
+(SELECT DISTINCT ON (p.categoria) p.id_producto
+   FROM producto p JOIN comanda co USING (id_producto)
+  GROUP BY p.categoria, p.id_producto
+  ORDER BY p.categoria, count(*) DESC, p.id_producto);
+
+INSERT INTO menu
+SELECT DISTINCT p.id_producto_principal FROM producto p
+ WHERE p.id_producto IN (SELECT id_producto FROM menu)
+   AND p.id_producto_principal IS NOT NULL
+   AND p.id_producto_principal NOT IN (SELECT id_producto FROM menu);
+
+-- Las comandas de productos que salen del menú pasan a uno de la misma
+-- categoría, así la estación que la prepara no cambia. Cobran el precio del
+-- producto nuevo, salvo las incluidas en un paquete, que siguen en 0.
+CREATE TEMP TABLE menu_numerado ON COMMIT DROP AS
+SELECT id_producto, categoria, precio,
+       row_number() OVER (PARTITION BY categoria ORDER BY id_producto) - 1 AS i,
+       count(*) OVER (PARTITION BY categoria) AS de
+  FROM producto WHERE id_producto IN (SELECT id_producto FROM menu);
+
+ALTER TABLE comanda DISABLE TRIGGER tg_comanda_precio;
+UPDATE comanda co
+   SET id_producto = m.id_producto,
+       precio_cobrado = CASE WHEN co.tipo_cobro = 'paquete' THEN 0 ELSE m.precio END
+  FROM producto p, menu_numerado m
+ WHERE p.id_producto = co.id_producto
+   AND co.id_producto NOT IN (SELECT id_producto FROM menu)
+   AND m.categoria = p.categoria AND m.i = co.id_comanda % m.de;
+ALTER TABLE comanda ENABLE TRIGGER tg_comanda_precio;
+
+-- Lo que queda fuera del menú se borra; las recetas se van en cascada. Las
+-- variantes van primero porque apuntan a su producto principal.
+DELETE FROM acuerdo WHERE numero_paquete NOT IN (SELECT numero_paquete FROM paquetes_que_quedan)
+                       OR id_producto NOT IN (SELECT id_producto FROM menu);
+DELETE FROM paquete WHERE numero_paquete NOT IN (SELECT numero_paquete FROM paquetes_que_quedan);
+DELETE FROM paquete_producto WHERE id_producto NOT IN (SELECT id_producto FROM menu);
+DELETE FROM producto WHERE id_producto NOT IN (SELECT id_producto FROM menu) AND id_producto_principal IS NOT NULL;
+DELETE FROM producto WHERE id_producto NOT IN (SELECT id_producto FROM menu);
+DELETE FROM ingrediente i WHERE NOT EXISTS (SELECT 1 FROM receta r WHERE r.id_ingrediente = i.id_ingrediente);
+
+-- Cada cuenta cerrada con consumo recibe un solo pago por su total, con la
+-- forma de pago y la hora del pago original y, si dejó propina, el 10 %
+INSERT INTO pago (monto, forma_pago, fecha_hora, numero_evento, secuencial, id_cajero, id_mesero_propina, monto_propina)
+SELECT v.total_acumulado + CASE WHEN s.con_propina THEN round(v.total_acumulado * 0.10) ELSE 0 END,
+       s.forma_pago, s.fecha_hora, v.numero_evento, v.secuencial, 205,
+       CASE WHEN s.con_propina THEN m.id_mesero END,
+       CASE WHEN s.con_propina THEN round(v.total_acumulado * 0.10) END
+  FROM v_cuenta v
+  JOIN como_se_pago s ON s.numero_evento = v.numero_evento AND s.secuencial = v.secuencial
+  JOIN mesa m ON m.numero_evento = v.numero_evento AND m.numero_mesa = v.numero_mesa
+ WHERE v.estado = 'cerrada' AND v.total_acumulado > 0;
+
+-- 5. Las fechas se recorren los mismos días para que el evento en curso sea hoy.
 -- Las columnas de día, mes, año y hora son generadas y se recalculan solas.
 CREATE TEMP TABLE corrimiento ON COMMIT DROP AS
 SELECT CURRENT_DATE - fecha AS dias FROM en_curso;
@@ -104,7 +222,7 @@ UPDATE comanda co
          WHERE numero_evento IN (SELECT numero_evento FROM en_curso)) AS x
  WHERE co.numero_evento IN (SELECT numero_evento FROM en_curso);
 
--- 5. Los dos paquetes cuyos productos más se piden en el evento, con una porción
+-- 6. Los dos paquetes cuyos productos más se piden en el evento, con una porción
 -- por asistente y "al acabarse se cobra"
 INSERT INTO acuerdo (numero_evento, numero_paquete, id_producto, cantidad_acordada, modo_cobro)
 SELECT e.numero_evento, pp.numero_paquete, pp.id_producto, e.numero_asistentes, 'cobrar'

@@ -141,7 +141,7 @@ El sistema se usa de dos formas, con el mismo código:
 | Para qué | Que cualquiera lo pruebe en la presentación | El trabajo real de cada evento |
 | Dónde corre el servidor | En la PC de casa, expuesta con Tailscale Funnel | En la PC de caja del salón, sin salida a internet |
 | Cómo se conectan los clientes | Navegador, por `wss://` | Celulares y PC en la WiFi del salón, por `ws://IP-de-la-caja:9000` |
-| Datos | 12 eventos de la Práctica 4 con el evento en curso hoy, se reinician cada noche | Los del salón, sin datos de prueba |
+| Datos | 12 eventos chicos de la Práctica 4 con el evento en curso hoy, se reinician cada noche | Los del salón, sin datos de prueba |
 | Estado | Lista | En desarrollo |
 
 **Lo que ya funciona en la red local:** la base y el servidor se levantan en una PC con `podman compose up -d` y escuchan en el puerto 9000. El cliente de escritorio en Linux se conecta con `cliente_comandas --servidor ws://IP-de-la-caja:9000`. Las pantallas y las operaciones son las mismas que en la demo.
@@ -417,7 +417,9 @@ Navegador → GitHub Pages (la app en Qt compilada a WebAssembly)
 - **La página** la publica `.github/workflows/pages.yml`. Compila con `cliente/Containerfile.web` (Qt 6.8.3 y Emscripten 3.1.56). La página de carga es `cliente/pagina.html`.
 - **La base de la demo** parte de los datos de la Práctica 4 y los recorta a algo que se pueda recorrer:
   - `db/demo/03-poblar.sh` carga los datos completos con el mismo `sql/carga/poblar.sql` del repositorio de la base (240 eventos, 200 usuarios y 37 mil comandas).
-  - `db/demo/datos-demo.sql` deja solo 12 eventos: el que está en curso, los 6 finalizados más recientes y los 5 programados más próximos, con unas 1,300 comandas.
+  - `db/demo/datos-demo.sql` deja solo 12 eventos: el que está en curso, los 6 finalizados más recientes y los 5 programados más próximos.
+  - Cada evento queda chico: 4 mesas (2 por mesero), hasta 2 cuentas por mesa y hasta 4 comandas por cuenta. En total son unas 180 comandas, y el evento de hoy tiene unas 20, casi todas activas.
+  - El menú se reduce a los productos de los 4 paquetes más usados (unos 40). Las comandas de productos que salen del menú pasan a uno de la misma categoría, y cada cuenta cerrada recibe un solo pago por su total nuevo, así que sigue saldada.
   - El personal son solo las cuentas de los botones del login: `meseroDemo1`, `meseroDemo2`, `cocinaDemo1` (cocina), `cocinaDemo2` (bar), `cajeroDemo` y `adminDemo`, todas con la contraseña `Demo_123.`. Las mesas impares son de Mesero Demo 1 y las pares de Mesero Demo 2, y todas las comandas y pagos quedan a nombre de ese equipo.
   - Todas las fechas se recorren para que el evento en curso sea hoy; los finalizados quedan en el pasado y los programados en el futuro. Se le asignan como incluidos los dos paquetes que más se piden en él.
   - Se reinicia cada noche a las 3:30. Crearla tarda unos minutos.
