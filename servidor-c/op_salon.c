@@ -299,16 +299,21 @@ static const char SQL_REVISAR_PAGO[] =
     "  FROM (SELECT 1) AS uno"
     "  LEFT JOIN cuenta c ON c.numero_evento = " SQL_EVENTO " AND c.secuencial = $1::smallint";
 
-// La propina es para el mesero que atiende la mesa de la cuenta. Que el pago
-// no pase del saldo lo revisa tg_pago_saldo.
+// El pago entra por el procedimiento registrar_pago (migración 008 de la base):
+// valida cajero, monto, propina y saldo, inserta el pago y, si la cuenta queda
+// en cero y sin comandas pendientes, la cierra. Desde la migración 100 la
+// aplicación ya no puede hacer INSERT directo en pago. CALL no acepta
+// subconsultas en sus argumentos, así que antes se leen el evento de la cuenta
+// y el mesero de su mesa, que es quien recibe la propina.
+static const char SQL_DATOS_PAGO[] =
+    "SELECT json_build_object('evento', c.numero_evento, 'mesero', m.id_mesero)::text"
+    "  FROM cuenta c"
+    "  JOIN mesa m ON m.numero_evento = c.numero_evento AND m.numero_mesa = c.numero_mesa"
+    " WHERE c.numero_evento = " SQL_EVENTO " AND c.secuencial = $1::smallint";
+
 static const char SQL_REGISTRAR_PAGO[] =
-    "INSERT INTO pago (monto, forma_pago, numero_evento, secuencial, id_cajero,"
-    "                  id_mesero_propina, monto_propina)"
-    " SELECT $2::numeric, $3::text, c.numero_evento, c.secuencial, $4::integer,"
-    "        CASE WHEN $5::numeric > 0 THEN m.id_mesero END, NULLIF($5::numeric, 0)"
-    "   FROM cuenta c"
-    "   JOIN mesa m ON m.numero_evento = c.numero_evento AND m.numero_mesa = c.numero_mesa"
-    "  WHERE c.numero_evento = " SQL_EVENTO " AND c.secuencial = $1::smallint";
+    "CALL registrar_pago($1::integer, $2::smallint, $3::numeric, $4::varchar, $5::integer,"
+    "                    $6::integer, $7::numeric)";
 
 static const char SQL_SALDO[] =
     "SELECT json_build_object('saldo', saldo)::text FROM v_cuenta"
@@ -340,15 +345,26 @@ cJSON *op_registrar_pago(Cliente *cliente, const cJSON *datos)
     PGconn *pg = bd_tomar();
     if (pg == NULL)
         return bd_respuesta_sin_conexion();
-    cJSON *saldo = NULL;
-    char cajero[16];
+    cJSON *saldo = NULL, *cuenta = NULL;
+    char cajero[16], evento[16], mesero[16];
     snprintf(cajero, sizeof cajero, "%d", cliente->sesion.id_usuario);
     const char *p_cuenta[] = { secuencial };
-    const char *p_pago[] = { secuencial, monto, forma, cajero, propina };
+    const int con_propina = strtod(propina, NULL) > 0;
 
     PASO(bd_paso(pg, "BEGIN", 0, NULL, NULL));
     PASO(bd_revisar(pg, SQL_REVISAR_PAGO, 1, p_cuenta));
-    PASO(bd_paso(pg, SQL_REGISTRAR_PAGO, 5, p_pago, NULL));
+    PASO(bd_paso(pg, SQL_DATOS_PAGO, 1, p_cuenta, &cuenta));
+    const cJSON *j_evento = cJSON_GetObjectItemCaseSensitive(cuenta, "evento");
+    const cJSON *j_mesero = cJSON_GetObjectItemCaseSensitive(cuenta, "mesero");
+    if (!cJSON_IsNumber(j_evento) || !cJSON_IsNumber(j_mesero)) {
+        respuesta = respuesta_error("VALIDACION_FALLIDA", "La cuenta ya no existe");
+        goto fin;
+    }
+    snprintf(evento, sizeof evento, "%d", j_evento->valueint);
+    snprintf(mesero, sizeof mesero, "%d", j_mesero->valueint);
+    const char *p_pago[] = { evento, secuencial, monto, forma, cajero,
+                             con_propina ? mesero : NULL, con_propina ? propina : NULL };
+    PASO(bd_paso(pg, SQL_REGISTRAR_PAGO, 7, p_pago, NULL));
     PASO(bd_paso(pg, SQL_SALDO, 1, p_cuenta, &saldo));
     PASO(bd_paso(pg, "COMMIT", 0, NULL, NULL));
 
@@ -359,6 +375,7 @@ cJSON *op_registrar_pago(Cliente *cliente, const cJSON *datos)
 
 fin:
     cJSON_Delete(saldo);
+    cJSON_Delete(cuenta);
     bd_soltar(pg);
     return respuesta;
 }

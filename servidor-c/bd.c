@@ -165,7 +165,9 @@ cJSON *bd_respuesta_error(const PGresult *resultado)
     // y no nombran restricción; esos se pasan tal cual, con mayúscula inicial.
     // Los de una restricción (CHECK, UNIQUE, clave foránea) los escribe
     // PostgreSQL en inglés, así que se cambian por uno en español que la nombra.
-    if (estado != NULL && strncmp(estado, "23", 2) == 0 && mensaje != NULL) {
+    // P0001: RAISE EXCEPTION de un procedimiento (registrar_pago). Su mensaje
+    // ya está escrito para quien usa la caja, así que se trata igual.
+    if (estado != NULL && (strncmp(estado, "23", 2) == 0 || strcmp(estado, "P0001") == 0) && mensaje != NULL) {
         char texto[300];
         if (restriccion == NULL) {
             snprintf(texto, sizeof texto, "%s", mensaje);
